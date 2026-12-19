@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Серость — колонизатор Британии</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #6b7078; font-family: sans-serif; }
+  #hud { position: fixed; top: 10px; left: 10px; color: #fff; text-shadow: 0 1px 3px #000; font-size: 16px; pointer-events: none; }
+  #msg { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); color: #fff; background: rgba(0,0,0,.5); padding: 8px 14px; border-radius: 8px; display: none; }
+</style>
+</head>
+<body>
+<div id="hud">
+  <div>Территория: <span id="land">0</span>%</div>
+  <div>WASD / стрелки — ходить, Space — прыжок, E — захватить зону</div>
+</div>
+<div id="msg"></div>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+// --- сцена ---
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8a9099);
+scene.fog = new THREE.Fog(0x8a9099, 80, 260);
+
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 500);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xdfe6ee, 0x555a60, 1.1));
+const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+sun.position.set(40, 60, 20);
+scene.add(sun);
+
+// --- карта (заглушка «Британии») ---
+const MAP = 120;
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(MAP, MAP, 60, 60),
+  new THREE.MeshLambertMaterial({ color: 0x5c6b52 })
+);
+ground.rotation.x = -Math.PI / 2;
+// лёгкий рельеф
+const pos = ground.geometry.attributes.position;
+for (let i = 0; i < pos.count; i++) {
+  const x = pos.getX(i), y = pos.getY(i);
+  pos.setZ(i, Math.sin(x * 0.15) * 1.2 + Math.cos(y * 0.11) * 1.2);
+}
+ground.geometry.computeVertexNormals();
+scene.add(ground);
+
+// зоны захвата
+const zones = [];
+const zoneGeo = new THREE.CylinderGeometry(7, 7, 0.4, 24);
+for (let i = 0; i < 8; i++) {
+  const m = new THREE.Mesh(zoneGeo, new THREE.MeshLambertMaterial({ color: 0x8c8c8c }));
+  const x = (Math.random() - 0.5) * (MAP - 20);
+  const z = (Math.random() - 0.5) * (MAP - 20);
+  m.position.set(x, 0.2, z);
+  scene.add(m);
+  zones.push({ mesh: m, owned: false });
+}
+
+// --- кот (простая модель) ---
+const cat = new THREE.Group();
+const furMat = new THREE.MeshLambertMaterial({ color: 0x8e9196 });
+const body = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 2.0), furMat);
+body.position.y = 1.0;
+const head = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.9, 0.9), furMat);
+head.position.set(0, 1.7, 1.1);
+const earL = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.3, 4), furMat);
+earL.position.set(-0.3, 2.3, 1.1);
+const earR = earL.clone(); earR.position.x = 0.3;
+const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffa500 });
+const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), eyeMat);
+eyeL.position.set(-0.25, 1.8, 1.56);
+const eyeR = eyeL.clone(); eyeR.position.x = 0.25;
+const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 0.25, 16), new THREE.MeshLambertMaterial({ color: 0x111111 }));
+hat.position.set(0, 2.25, 1.1);
+const legs = [];
+for (const [x, z] of [[-0.4, 0.7], [0.4, 0.7], [-0.4, -0.7], [0.4, -0.7]]) {
+  const leg = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.6, 0.3), furMat);
+  leg.position.set(x, 0.3, z);
+  cat.add(leg); legs.push(leg);
+}
+cat.add(body, head, earL, earR, eyeL, eyeR, hat);
+cat.position.set(0, 0, 0);
+scene.add(cat);
+
+// --- управление ---
+const keys = {};
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyE') tryCapture(); });
+addEventListener('keyup', e => keys[e.code] = false);
+
+let vy = 0, onGround = true, t = 0;
+const speed = 0.18;
+let owned = 0;
+const msg = document.getElementById('msg');
+function say(text) { msg.textContent = text; msg.style.display = 'block'; clearTimeout(say.t); say.t = setTimeout(() => msg.style.display = 'none', 2000); }
+
+function tryCapture() {
+  for (const z of zones) {
+    if (z.owned) continue;
+    if (cat.position.distanceTo(z.mesh.position) < 8) {
+      z.owned = true;
+      z.mesh.material.color.set(0xc8102e);
+      owned++;
+      document.getElementById('land').textContent = Math.round(owned / zones.length * 100);
+      say('Территория захвачена. Серость довольна.');
+      return;
+    }
+  }
+  say('Тут нечего захватывать.');
+}
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// --- цикл ---
+function loop() {
+  requestAnimationFrame(loop);
+  t += 0.05;
+  let dx = 0, dz = 0;
+  if (keys.KeyW || keys.ArrowUp) dz -= 1;
+  if (keys.KeyS || keys.ArrowDown) dz += 1;
+  if (keys.KeyA || keys.ArrowLeft) dx -= 1;
+  if (keys.KeyD || keys.ArrowRight) dx += 1;
+  if (dx || dz) {
+    const len = Math.hypot(dx, dz);
+    cat.position.x += (dx / len) * speed;
+    cat.position.z += (dz / len) * speed;
+    cat.rotation.y = Math.atan2(dx, dz);
+    legs.forEach((l, i) => l.position.y = 0.3 + Math.sin(t * 6 + i) * 0.05);
+  }
+  cat.position.x = Math.max(-MAP / 2 + 2, Math.min(MAP / 2 - 2, cat.position.x));
+  cat.position.z = Math.max(-MAP / 2 + 2, Math.min(MAP / 2 - 2, cat.position.z));
+
+  if (keys.Space && onGround) { vy = 0.35; onGround = false; }
+  vy -= 0.02;
+  cat.position.y += vy;
+  if (cat.position.y <= 0) { cat.position.y = 0; vy = 0; onGround = true; }
+
+  camera.position.set(cat.position.x, cat.position.y + 9, cat.position.z + 14);
+  camera.lookAt(cat.position.x, cat.position.y + 1.5, cat.position.z);
+
+  renderer.render(scene, camera);
+}
+loop();
+</script>
+</body>
+</html>
