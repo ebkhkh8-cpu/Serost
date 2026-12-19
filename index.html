@@ -2,120 +2,244 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Серость — колонизатор Британии</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #6b7078; font-family: sans-serif; }
-  #hud { position: fixed; top: 10px; left: 10px; color: #fff; text-shadow: 0 1px 3px #000; font-size: 16px; pointer-events: none; }
-  #msg { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); color: #fff; background: rgba(0,0,0,.5); padding: 8px 14px; border-radius: 8px; display: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1d3b52; font-family: sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #hud { position: fixed; top: 10px; left: 10px; color: #fff; text-shadow: 0 1px 4px #000; font-size: 15px; pointer-events: none; line-height: 1.4; }
+  #hud b { font-size: 20px; }
+  #msg { position: fixed; top: 40%; left: 50%; transform: translate(-50%,-50%); color: #fff; background: rgba(0,0,0,.55); padding: 10px 16px; border-radius: 10px; display: none; text-align: center; }
+  #joy { position: fixed; left: 20px; bottom: 20px; width: 130px; height: 130px; border-radius: 50%; background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.35); }
+  #stick { position: absolute; width: 56px; height: 56px; border-radius: 50%; background: rgba(255,255,255,.45); left: 37px; top: 37px; }
+  .btn { position: fixed; width: 84px; height: 84px; border-radius: 50%; background: rgba(255,255,255,.18); border: 2px solid rgba(255,255,255,.4); color: #fff; font-size: 16px; display: flex; align-items: center; justify-content: center; }
+  #btnJump { right: 20px; bottom: 120px; }
+  #btnCap { right: 20px; bottom: 20px; background: rgba(200,16,46,.4); }
 </style>
 </head>
 <body>
 <div id="hud">
-  <div>Территория: <span id="land">0</span>%</div>
-  <div>WASD / стрелки — ходить, Space — прыжок, E — захватить зону</div>
+  <div>Территория: <b id="land">0</b>%</div>
+  <div id="near">—</div>
 </div>
 <div id="msg"></div>
+<div id="joy"><div id="stick"></div></div>
+<div id="btnJump" class="btn">Прыжок</div>
+<div id="btnCap" class="btn">Захват</div>
+
 <script type="importmap">
 { "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
 </script>
 <script type="module">
 import * as THREE from 'three';
 
-// --- сцена ---
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x8a9099);
-scene.fog = new THREE.Fog(0x8a9099, 80, 260);
+// ---------- карта: контур Великобритании (lon, lat) ----------
+const GB_LL = [
+  [-5.7,50.07],[-4.1,50.37],[-3.5,50.6],[-2.9,50.7],[-1.1,50.8],[-0.1,50.8],[1.3,51.1],[1.4,51.4],
+  [0.5,51.5],[1.7,51.8],[1.7,52.6],[1.75,52.5],[1.3,52.9],[0.3,52.9],[0.1,53.3],[0.1,53.6],
+  [-0.1,54.1],[-0.6,54.5],[-1.4,55.0],[-2.0,55.8],[-2.8,56.0],[-2.6,56.3],[-2.9,56.5],[-2.1,57.1],
+  [-1.8,57.5],[-3.1,58.4],[-3.0,58.6],[-5.0,58.6],[-5.2,57.9],[-6.2,57.5],[-6.0,56.5],[-5.6,55.3],
+  [-4.6,55.4],[-4.8,54.7],[-3.4,54.9],[-3.5,54.1],[-2.9,54.0],[-3.0,53.4],[-4.1,53.3],[-4.5,53.3],
+  [-4.7,52.8],[-4.7,52.1],[-5.2,51.7],[-4.3,51.6],[-3.0,51.4],[-2.7,51.6],[-4.7,50.6]
+];
+const KX = 60, KZ = 60;
+const proj = (lon, lat) => new THREE.Vector2((lon + 2.25) * KX, -(lat - 54.3) * KZ);
+const GB = GB_LL.map(([lo, la]) => proj(lo, la));
 
-const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 500);
+function inside(x, z) {
+  let c = false;
+  for (let i = 0, j = GB.length - 1; i < GB.length; j = i++) {
+    const a = GB[i], b = GB[j];
+    if ((a.y > z) !== (b.y > z) && x < (b.x - a.x) * (z - a.y) / (b.y - a.y) + a.x) c = !c;
+  }
+  return c;
+}
+
+// ---------- сцена ----------
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xb9c9d6);
+scene.fog = new THREE.Fog(0xb9c9d6, 350, 1100);
+
+const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.5, 2000);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(innerWidth, innerHeight);
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
 document.body.appendChild(renderer.domElement);
 
-scene.add(new THREE.HemisphereLight(0xdfe6ee, 0x555a60, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 0.9);
-sun.position.set(40, 60, 20);
+scene.add(new THREE.HemisphereLight(0xdbe8f5, 0x4a4f3a, 1.0));
+const sun = new THREE.DirectionalLight(0xfff1dc, 1.3);
+sun.position.set(-150, 300, 120);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -400, right: 400, top: 400, bottom: -400, far: 1000 });
 scene.add(sun);
 
-// --- карта (заглушка «Британии») ---
-const MAP = 120;
-const ground = new THREE.Mesh(
-  new THREE.PlaneGeometry(MAP, MAP, 60, 60),
-  new THREE.MeshLambertMaterial({ color: 0x5c6b52 })
+// море
+const sea = new THREE.Mesh(new THREE.PlaneGeometry(4000, 4000), new THREE.MeshLambertMaterial({ color: 0x2b5b78 }));
+sea.rotation.x = -Math.PI / 2;
+scene.add(sea);
+
+// суша: форма из контура
+const landShape = new THREE.Shape(GB.map(p => new THREE.Vector2(p.x, -p.y)));
+const land = new THREE.Mesh(
+  new THREE.ShapeGeometry(landShape),
+  new THREE.MeshLambertMaterial({ color: 0x6f8a4e })
 );
-ground.rotation.x = -Math.PI / 2;
-// лёгкий рельеф
-const pos = ground.geometry.attributes.position;
-for (let i = 0; i < pos.count; i++) {
-  const x = pos.getX(i), y = pos.getY(i);
-  pos.setZ(i, Math.sin(x * 0.15) * 1.2 + Math.cos(y * 0.11) * 1.2);
-}
-ground.geometry.computeVertexNormals();
-scene.add(ground);
+land.rotation.x = -Math.PI / 2;
+land.position.y = 0.2;
+land.receiveShadow = true;
+scene.add(land);
 
-// зоны захвата
-const zones = [];
-const zoneGeo = new THREE.CylinderGeometry(7, 7, 0.4, 24);
-for (let i = 0; i < 8; i++) {
-  const m = new THREE.Mesh(zoneGeo, new THREE.MeshLambertMaterial({ color: 0x8c8c8c }));
-  const x = (Math.random() - 0.5) * (MAP - 20);
-  const z = (Math.random() - 0.5) * (MAP - 20);
-  m.position.set(x, 0.2, z);
+// холмы и деревья (только на суше)
+const hillMat = new THREE.MeshLambertMaterial({ color: 0x5a7440 });
+const hillGeo = new THREE.ConeGeometry(1, 1, 7);
+let placed = 0;
+while (placed < 260) {
+  const x = (Math.random() - 0.5) * 700, z = (Math.random() - 0.5) * 900;
+  if (!inside(x, z)) continue;
+  const s = 3 + Math.random() * 9;
+  const h = new THREE.Mesh(hillGeo, hillMat);
+  h.scale.set(s, s * (0.6 + Math.random() * 0.8), s);
+  h.position.set(x, s * 0.3, z);
+  h.castShadow = true;
+  scene.add(h);
+  placed++;
+}
+
+// ---------- города = зоны захвата ----------
+const CITIES = [
+  ['Лондон', -0.12, 51.5], ['Бирмингем', -1.9, 52.5], ['Манчестер', -2.24, 53.48], ['Лидс', -1.55, 53.8],
+  ['Ливерпуль', -2.98, 53.4], ['Ньюкасл', -1.6, 54.97], ['Эдинбург', -3.19, 55.95], ['Глазго', -4.25, 55.86],
+  ['Кардифф', -3.18, 51.48], ['Бристоль', -2.6, 51.45], ['Абердин', -2.1, 57.15], ['Инвернесс', -4.2, 57.48],
+  ['Плимут', -4.14, 50.37], ['Норвич', 1.3, 52.63], ['Саутгемптон', -1.4, 50.9]
+];
+const cities = CITIES.map(([name, lo, la]) => {
+  const p = proj(lo, la);
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(7, 7, 2, 20), new THREE.MeshLambertMaterial({ color: 0x9a9a9a }));
+  m.position.set(p.x, 1, p.y);
+  m.castShadow = true;
   scene.add(m);
-  zones.push({ mesh: m, owned: false });
+  return { name, x: p.x, z: p.y, owned: false, mesh: m };
+});
+
+// ---------- коты (картинки) ----------
+const TOTAL_IMAGES = 16;
+const texLoader = new THREE.TextureLoader();
+function cutout(img) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const g = c.getContext('2d');
+  g.beginPath();
+  g.ellipse(256, 256, 240, 240, 0, 0, Math.PI * 2);
+  g.clip();
+  const s = Math.max(512 / img.width, 512 / img.height);
+  g.drawImage(img, (512 - img.width * s) / 2, (512 - img.height * s) / 2, img.width * s, img.height * s);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+function loadCut(n) {
+  return new Promise(res => {
+    const name = 'assets/cats/cat' + String(n).padStart(2, '0') + (n >= 14 ? '.jpg' : '.webp');
+    const img = new Image();
+    img.onload = () => res(cutout(img));
+    img.onerror = () => res(null);
+    img.src = name;
+  });
+}
+function shadowBlob(size) {
+  const m = new THREE.Mesh(new THREE.CircleGeometry(size, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.3, depthWrite: false }));
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.25;
+  return m;
 }
 
-// --- кот (простая модель) ---
-const cat = new THREE.Group();
-const furMat = new THREE.MeshLambertMaterial({ color: 0x8e9196 });
-const body = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.9, 2.0), furMat);
-body.position.y = 1.0;
-const head = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.9, 0.9), furMat);
-head.position.set(0, 1.7, 1.1);
-const earL = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.3, 4), furMat);
-earL.position.set(-0.3, 2.3, 1.1);
-const earR = earL.clone(); earR.position.x = 0.3;
-const eyeMat = new THREE.MeshBasicMaterial({ color: 0xffa500 });
-const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), eyeMat);
-eyeL.position.set(-0.25, 1.8, 1.56);
-const eyeR = eyeL.clone(); eyeR.position.x = 0.25;
-const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 0.25, 16), new THREE.MeshLambertMaterial({ color: 0x111111 }));
-hat.position.set(0, 2.25, 1.1);
-const legs = [];
-for (const [x, z] of [[-0.4, 0.7], [0.4, 0.7], [-0.4, -0.7], [0.4, -0.7]]) {
-  const leg = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.6, 0.3), furMat);
-  leg.position.set(x, 0.3, z);
-  cat.add(leg); legs.push(leg);
-}
-cat.add(body, head, earL, earR, eyeL, eyeR, hat);
-cat.position.set(0, 0, 0);
-scene.add(cat);
+const textures = (await Promise.all(Array.from({ length: TOTAL_IMAGES }, (_, i) => loadCut(i + 1)))).filter(Boolean);
 
-// --- управление ---
+function makeCat(tex, size) {
+  const g = new THREE.Group();
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, alphaTest: 0.1 }));
+  sp.center.set(0.5, 0);
+  sp.scale.set(size, size, 1);
+  sp.position.y = 0.3;
+  g.add(sp, shadowBlob(size * 0.35));
+  return g;
+}
+
+// игрок — кот в котелке (cat01)
+const player = makeCat(textures[0], 14);
+player.position.set(proj(-0.12, 51.6).x, 0, proj(-0.12, 51.6).y);
+scene.add(player);
+let px = player.position.x, pz = player.position.z;
+
+// NPC-коты
+const npcs = [];
+for (let i = 1; i < textures.length; i++) {
+  for (let k = 0; k < 2; k++) {
+    let x, z;
+    do { x = (Math.random() - 0.5) * 700; z = (Math.random() - 0.5) * 900; } while (!inside(x, z));
+    const c = makeCat(textures[i], 10 + Math.random() * 6);
+    c.position.set(x, 0, z);
+    c.userData = { x, z, ph: Math.random() * 6 };
+    scene.add(c);
+    npcs.push(c);
+  }
+}
+
+// ---------- управление ----------
 const keys = {};
-addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyE') tryCapture(); });
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code === 'KeyE') capture(); if (e.code === 'Space') jumpReq = true; });
 addEventListener('keyup', e => keys[e.code] = false);
 
-let vy = 0, onGround = true, t = 0;
-const speed = 0.18;
-let owned = 0;
-const msg = document.getElementById('msg');
-function say(text) { msg.textContent = text; msg.style.display = 'block'; clearTimeout(say.t); say.t = setTimeout(() => msg.style.display = 'none', 2000); }
+// джойстик
+const joy = document.getElementById('joy'), stick = document.getElementById('stick');
+let joyId = null, jx = 0, jz = 0;
+function joyMove(ev) {
+  const r = joy.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  let dx = ev.clientX - cx, dy = ev.clientY - cy;
+  const max = 50, len = Math.hypot(dx, dy);
+  if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+  stick.style.left = (r.width / 2 - 28 + dx) + 'px';
+  stick.style.top = (r.height / 2 - 28 + dy) + 'px';
+  jx = dx / max; jz = dy / max;
+}
+joy.addEventListener('pointerdown', e => { joyId = e.pointerId; joy.setPointerCapture(e.pointerId); joyMove(e); });
+joy.addEventListener('pointermove', e => { if (e.pointerId === joyId) joyMove(e); });
+const joyEnd = e => { if (e.pointerId === joyId) { joyId = null; jx = jz = 0; stick.style.left = '37px'; stick.style.top = '37px'; } };
+joy.addEventListener('pointerup', joyEnd);
+joy.addEventListener('pointercancel', joyEnd);
 
-function tryCapture() {
-  for (const z of zones) {
-    if (z.owned) continue;
-    if (cat.position.distanceTo(z.mesh.position) < 8) {
-      z.owned = true;
-      z.mesh.material.color.set(0xc8102e);
-      owned++;
-      document.getElementById('land').textContent = Math.round(owned / zones.length * 100);
-      say('Территория захвачена. Серость довольна.');
-      return;
-    }
+let jumpReq = false;
+document.getElementById('btnJump').addEventListener('pointerdown', () => jumpReq = true);
+document.getElementById('btnCap').addEventListener('pointerdown', () => capture());
+
+// ---------- логика ----------
+const msg = document.getElementById('msg');
+let msgT;
+function say(t) { msg.textContent = t; msg.style.display = 'block'; clearTimeout(msgT); msgT = setTimeout(() => msg.style.display = 'none', 1800); }
+
+function nearestCity() {
+  let best = null, bd = Infinity;
+  for (const c of cities) {
+    const d = Math.hypot(c.x - px, c.z - pz);
+    if (d < bd) { bd = d; best = c; }
   }
-  say('Тут нечего захватывать.');
+  return { city: best, dist: bd };
+}
+
+function capture() {
+  const { city, dist } = nearestCity();
+  if (dist > 22) return say('Тут нет города. Иди к серым кварталам.');
+  if (city.owned) return say(city.name + ' уже под контролем.');
+  city.owned = true;
+  city.mesh.material.color.set(0xc8102e);
+  const n = cities.filter(c => c.owned).length;
+  document.getElementById('land').textContent = Math.round(n / cities.length * 100);
+  say(city.name + ' захвачен. Серость довольна.');
+  if (n === cities.length) say('Вся Британия под серостью. Победа!');
 }
 
 addEventListener('resize', () => {
@@ -124,33 +248,48 @@ addEventListener('resize', () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-// --- цикл ---
+// ---------- цикл ----------
+let vy = 0, onGround = true, t = 0;
+const SPEED = 0.7;
 function loop() {
   requestAnimationFrame(loop);
   t += 0.05;
-  let dx = 0, dz = 0;
+
+  let dx = jx, dz = jz;
   if (keys.KeyW || keys.ArrowUp) dz -= 1;
   if (keys.KeyS || keys.ArrowDown) dz += 1;
   if (keys.KeyA || keys.ArrowLeft) dx -= 1;
   if (keys.KeyD || keys.ArrowRight) dx += 1;
-  if (dx || dz) {
-    const len = Math.hypot(dx, dz);
-    cat.position.x += (dx / len) * speed;
-    cat.position.z += (dz / len) * speed;
-    cat.rotation.y = Math.atan2(dx, dz);
-    legs.forEach((l, i) => l.position.y = 0.3 + Math.sin(t * 6 + i) * 0.05);
+  const mag = Math.min(1, Math.hypot(dx, dz));
+  if (mag > 0.05) {
+    const nx = px + dx / Math.hypot(dx, dz) * SPEED * mag;
+    const nz = pz + dz / Math.hypot(dx, dz) * SPEED * mag;
+    // скольжение вдоль берега: двигаемся по каждой оси отдельно
+    if (inside(nx, pz)) px = nx;
+    if (inside(px, nz)) pz = nz;
+    player.rotation.y = Math.atan2(dx, dz);
   }
-  cat.position.x = Math.max(-MAP / 2 + 2, Math.min(MAP / 2 - 2, cat.position.x));
-  cat.position.z = Math.max(-MAP / 2 + 2, Math.min(MAP / 2 - 2, cat.position.z));
 
-  if (keys.Space && onGround) { vy = 0.35; onGround = false; }
-  vy -= 0.02;
-  cat.position.y += vy;
-  if (cat.position.y <= 0) { cat.position.y = 0; vy = 0; onGround = true; }
+  if (jumpReq && onGround) { vy = 3.2; onGround = false; }
+  jumpReq = false;
+  vy -= 0.12;
+  player.position.y = Math.max(0, player.position.y + vy * 0.5);
+  if (player.position.y === 0) { vy = 0; onGround = true; }
+  player.position.x = px;
+  player.position.z = pz;
+  player.children[0].position.y = 0.3 + Math.sin(t * 8) * (mag > 0.05 ? 0.4 : 0);
 
-  camera.position.set(cat.position.x, cat.position.y + 9, cat.position.z + 14);
-  camera.lookAt(cat.position.x, cat.position.y + 1.5, cat.position.z);
+  npcs.forEach(c => {
+    c.children[0].position.y = 0.3 + Math.sin(t + c.userData.ph) * 0.3;
+  });
 
+  const { city, dist } = nearestCity();
+  document.getElementById('near').textContent = dist < 60
+    ? 'Рядом: ' + city.name + (city.owned ? ' (ваш)' : ' — нажмите «Захват»')
+    : 'Идите к городу';
+
+  camera.position.lerp(new THREE.Vector3(px, 55, pz + 70), 0.08);
+  camera.lookAt(px, 0, pz);
   renderer.render(scene, camera);
 }
 loop();
